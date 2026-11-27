@@ -9,6 +9,7 @@
   <title>Privacy Fence Quote Request | MJ Fence ME Demo</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23192a21'/%3E%3Cpath d='M6 25V9l3-3 3 3v16m8 0V9l3-3 3 3v16M6 25h20M6 13h20M6 19h20' fill='none' stroke='%23e5ad55' stroke-width='1.7' stroke-linejoin='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="styles.css">
+  <script src="planner.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -104,12 +105,49 @@
 
           <section class="stage" data-stage="2" aria-labelledby="stage-2-title" hidden>
             <div class="card-heading">
-              <div><h2 id="stage-2-title" tabindex="-1">Planner &amp; photos</h2><p>Use the sample files or add synthetic files of your own.</p></div>
+              <div><h2 id="stage-2-title" tabindex="-1">Planner &amp; photos</h2><p>Sketch a layout here or add synthetic files and photos.</p></div>
               <button class="sample-button" type="button" id="sample-attachments"><svg class="icon"><use href="#layout"></use></svg> Use sample attachments</button>
             </div>
             <div class="card-body attachment-body">
+              <details class="drawing-panel" id="drawing-panel">
+                <summary>
+                  <svg class="icon"><use href="#layout"></use></svg>
+                  <span><strong>Draw a layout</strong><small>Sketch fence runs and gates, then attach the drawing to your quote.</small></span>
+                  <span class="drawing-chevron" aria-hidden="true"></span>
+                </summary>
+                <div class="drawing-body">
+                  <div class="drawing-photo">
+                    <div><strong>Yard photo background</strong><p id="drawing-photo-status" role="status">Choose a synthetic yard image or try the sample.</p></div>
+                    <div class="drawing-tools">
+                      <input type="file" id="drawing-photo" class="sr-only" tabindex="-1" aria-label="Yard photo background" accept=".png,.jpg,.jpeg,image/png,image/jpeg">
+                      <button type="button" class="secondary" id="choose-drawing-photo">Choose yard photo</button>
+                      <button type="button" class="secondary" id="sample-drawing-photo">Use sample yard photo</button>
+                      <button type="button" class="secondary" id="sample-drawing-layout">Use sample layout</button>
+                    </div>
+                  </div>
+                  <p id="drawing-instructions">Click or tap two points to draw a fence run or gate. Continue to review to attach your drawing automatically. The sketch is not to scale.</p>
+                  <p id="drawing-keys">Keyboard: focus the grid. Use arrow keys to move, Enter or Space to place a point, and Escape to cancel a start point.</p>
+                  <div class="drawing-toolbar">
+                    <div class="drawing-tools" role="group" aria-label="Drawing tool">
+                      <button type="button" class="secondary" data-drawing-tool="fence" aria-pressed="true"><span class="line-swatch" aria-hidden="true"></span> Fence run</button>
+                      <button type="button" class="secondary" data-drawing-tool="gate" aria-pressed="false"><span class="line-swatch gate-swatch" aria-hidden="true"></span> Gate</button>
+                    </div>
+                    <div class="drawing-tools">
+                      <button type="button" class="secondary" id="undo-drawing" disabled>Undo</button>
+                      <button type="button" class="secondary" id="clear-drawing" disabled>Clear drawing</button>
+                      <button type="button" class="secondary" id="reset-drawing" disabled>Reset planner</button>
+                    </div>
+                  </div>
+                  <canvas id="layout-canvas" width="840" height="520" tabindex="0" role="application" aria-label="Fence layout grid" aria-describedby="drawing-instructions drawing-keys">The layout grid requires canvas support. You can still upload a planner file below.</canvas>
+                  <div class="drawing-footer">
+                    <div><p id="drawing-count"></p><p id="drawing-state"></p></div>
+                    <button type="button" class="primary" id="attach-drawing" disabled>Attach drawing <svg class="icon"><use href="#arrow"></use></svg></button>
+                  </div>
+                  <p class="feedback" id="drawing-feedback" role="status"></p>
+                </div>
+              </details>
               <div class="planner-callout">
-                <div><h3>Already drawn a layout?</h3><p>Export a layout from the existing fence planner and add it below. Carrying the layout over automatically would require integration with the client’s website source code.</p></div>
+                <div><h3>Already have a planner export?</h3><p>Upload it below. Layouts created in MJ Fence ME’s separate planner still need to be exported before you can attach them here.</p></div>
                 <a class="text-link" href="https://mjfenceme.com/fence-planner/" target="_blank" rel="noopener noreferrer">Open fence planner <svg class="icon"><use href="#external"></use></svg><span class="sr-only"> (opens in a new tab)</span></a>
               </div>
 

@@ -20,8 +20,23 @@ The demo was tested on November 27, 2026 using Chromium 156.0.8078.79 and Playwr
 
 Mobile layout and controls were exercised in Chromium touch emulation. Physical mobile devices and other browser engines were outside this run.
 
+## Photo planner checks
+
+Chromium and Playwright exercised the full path from **Draw a layout** to a controlled multipart submission. Pixel checks verified the photo background and fence and gate strokes in the generated PNG. The server matched the `planner_export` bytes to the full-size image in review and matched both original yard photo parts to their source files.
+
+All eight original quote regression groups and the three plain-grid planner regression groups also passed.
+
+- Mouse, keyboard, and emulated touch placed fence runs and gates. Keyboard checks included cancelling a pending start point. The sample yard and preset layout loaded with the bundled original photo.
+- Uploaded photos preserved the other yard slot. Invalid formats, corrupt image data, and oversized photos were rejected.
+- Undo reversed a segment and restored a cleared sketch. The draft persisted when returning from review, and continuing again automatically refreshed the PNG. No POST occurred before confirming submission.
+- A simulated PNG failure kept the attachments step open, preserved the original photos, restored focus to **Attach drawing**, and allowed a successful retry.
+- Uploading or removing a manual planner file worked after making a sketch. Resetting the planner cleared its generated export while preserving the original yard uploads and any manual planner file. Restarting the demo cleared the quote.
+- Expanded planner layouts were checked at 1440, 390 and 320 CSS pixels. Axe-core reported zero violations in the scanned A/AA rules.
+
 ## Netlify deployment checks
 
 The tests used a local HTTP endpoint. Netlify form detection, receipt of a deployed submission, attachment retention, email notification delivery and test-submission deletion require verification in the destination Netlify project.
 
 After deploying, follow the [README](README.md) to confirm form detection, submit a sample request on the deployed URL and match its reference in Netlify Forms. Verify that the dashboard contains `sample-fence-layout.png`, `sample-yard-1.jpg` and `sample-yard-2.jpg` on that submission. Verify test notification delivery to Tenth Tech’s configured inbox and remove the test submission when finished.
+
+Repeat with an in-app photo drawing to confirm that Netlify stores the generated PNG in `planner_export` and the original photo in its separate yard photo field.

@@ -38,6 +38,7 @@ const slots = [...form.querySelectorAll("[data-slot]")].map((element, index) => 
 }));
 
 const projectFields = [...stages[0].querySelectorAll("input, select, textarea")];
+const bundledPhotos = new WeakSet();
 const maxFileSize = 2_000_000;
 const maxCombinedSize = 5_000_000;
 
@@ -108,6 +109,7 @@ function syncControls() {
     slot.picker.disabled = attachmentsBusy;
     for (const button of slot.card.querySelectorAll("button")) button.disabled = attachmentsBusy;
   }
+  layoutPlanner?.sync();
   submitButton.disabled = !endpoint || submitting || submitted;
 }
 
@@ -156,9 +158,14 @@ document.querySelector("#sample-project").addEventListener("click", () => {
   announce("Fictional sample project filled in.");
 });
 
-function navigate(target) {
+async function navigate(target) {
   if (submitting || submitted || attachmentsBusy) return;
   if (target > stage && !validateProject()) return;
+  if (target > 2 && layoutPlanner?.needsExport() && !await layoutPlanner.save()) {
+    if (stage !== 2) showStage(2, false);
+    layoutPlanner.focusError();
+    return;
+  }
   showStage(target);
 }
 
@@ -199,6 +206,10 @@ async function matchesFileSignature(file, slot) {
 function combinedFileError(files) {
   const size = files.reduce((total, file) => total + (file?.size ?? 0), 0);
   return size >= maxCombinedSize ? "Attachments must total under 5 MB. Remove a file or choose a smaller file." : "";
+}
+
+function attachmentSelectionError(slot, file) {
+  return fileError(file, slot) || combinedFileError(slots.map(item => item === slot ? file : item.file));
 }
 
 function setAttachmentFeedback(message, isError = false) {
@@ -253,11 +264,12 @@ function setFile(slot, file) {
   slot.url = file && fileFormat(file, slot.allowsPdf).startsWith("image/") ? URL.createObjectURL(file) : null;
   slot.input.value = "";
   renderAttachment(slot);
+  layoutPlanner?.attachmentChanged(slot);
 }
 
 async function selectFile(slot, file) {
   if (!file || attachmentsBusy) return;
-  const error = fileError(file, slot) || combinedFileError(slots.map(item => item === slot ? file : item.file));
+  const error = attachmentSelectionError(slot, file);
   if (error) {
     setAttachmentFeedback(error, true);
     return;
@@ -315,21 +327,24 @@ for (const slot of slots) {
   });
 }
 
+async function loadSampleFile(slot) {
+  const response = await fetch("assets/" + slot.sample);
+  if (!response.ok) throw new Error("Sample fetch failed");
+  const blob = await response.blob();
+  const type = slot.sample.endsWith(".png") ? "image/png" : "image/jpeg";
+  const file = new File([blob], slot.sample, {type});
+  if (fileError(file, slot) || !await matchesFileSignature(file, slot)) throw new Error("Invalid sample");
+  if (!slot.allowsPdf) bundledPhotos.add(file);
+  return file;
+}
+
 sampleAttachments.addEventListener("click", async () => {
   if (attachmentsBusy) return;
   attachmentsBusy = true;
   setAttachmentFeedback("Loading sample attachments…");
   syncControls();
   try {
-    const files = await Promise.all(slots.map(async slot => {
-      const response = await fetch("assets/" + slot.sample);
-      if (!response.ok) throw new Error("Sample fetch failed");
-      const blob = await response.blob();
-      const type = slot.sample.endsWith(".png") ? "image/png" : "image/jpeg";
-      const file = new File([blob], slot.sample, {type});
-      if (fileError(file, slot) || !await matchesFileSignature(file, slot)) throw new Error("Invalid sample");
-      return file;
-    }));
+    const files = await Promise.all(slots.map(loadSampleFile));
     if (combinedFileError(files)) throw new Error("Samples exceed combined size limit");
     slots.forEach((slot, index) => setFile(slot, files[index]));
     setAttachmentFeedback("Three sample attachments added.");
@@ -341,6 +356,341 @@ sampleAttachments.addEventListener("click", async () => {
     sampleAttachments.focus();
   }
 });
+
+function initLayoutPlanner(slot) {
+  const panel = document.querySelector("#drawing-panel");
+  const canvas = panel.querySelector("canvas");
+  if (typeof FencePlanner === "undefined" || !canvas.getContext("2d")) {
+    panel.hidden = true;
+    return null;
+  }
+  const tools = [...panel.querySelectorAll("[data-drawing-tool]")];
+  const undo = panel.querySelector("#undo-drawing");
+  const clear = panel.querySelector("#clear-drawing");
+  const resetButton = panel.querySelector("#reset-drawing");
+  const attach = panel.querySelector("#attach-drawing");
+  const photoInput = panel.querySelector("#drawing-photo");
+  const choosePhoto = panel.querySelector("#choose-drawing-photo");
+  const samplePhoto = panel.querySelector("#sample-drawing-photo");
+  const sampleLayout = panel.querySelector("#sample-drawing-layout");
+  const photoStatus = panel.querySelector("#drawing-photo-status");
+  const yardSlots = slots.slice(1);
+  const count = panel.querySelector("#drawing-count");
+  const status = panel.querySelector("#drawing-state");
+  const feedback = panel.querySelector("#drawing-feedback");
+  let drawing = new FencePlanner(canvas);
+  let kind = "fence";
+  let anchor = null;
+  let cursor = null;
+  let keyboardPoint = {x: drawing.columns / 2, y: drawing.rows / 2};
+  let snapshot = null;
+  let background = null;
+  let active = false;
+
+  function report(message, error = false) {
+    feedback.textContent = message;
+    feedback.classList.toggle("error", error);
+  }
+
+  function containsAttachedDrawing() {
+    return Boolean(snapshot && snapshot.file === slot.file);
+  }
+
+  function hasLayout() {
+    const {fence, gate} = drawing.counts;
+    return fence + gate > 0;
+  }
+
+  function snapshotIsCurrent() {
+    return containsAttachedDrawing() && snapshot.background === background?.file &&
+      snapshot.geometry === JSON.stringify(drawing.segments);
+  }
+
+  function needsExport() {
+    return active && (hasLayout() ? !snapshotIsCurrent() : containsAttachedDrawing());
+  }
+
+  function sync() {
+    const {fence, gate} = drawing.counts;
+    const hasDrawing = fence + gate > 0;
+    count.textContent = fence + (fence === 1 ? " fence run" : " fence runs") + " · " + gate + (gate === 1 ? " gate" : " gates");
+    const photoDescription = background
+      ? background.file.name + " · Original kept as " + background.slot.label.toLowerCase() + "."
+      : "Choose a synthetic yard image or try the sample.";
+    if (photoStatus.textContent !== photoDescription) photoStatus.textContent = photoDescription;
+    status.textContent = "";
+    if (snapshotIsCurrent()) status.textContent = "This drawing is attached to your quote.";
+    else if (snapshot && !hasDrawing) status.textContent = "Continuing will remove the previous drawing from your quote.";
+    else if (active && hasDrawing && slot.file) status.textContent = "Continuing will replace the current planner file with this drawing.";
+    else if (active && hasDrawing) status.textContent = "Your drawing will attach when you continue to review.";
+    else if (slot.file) status.textContent = "Your selected planner file will be sent with the quote.";
+    for (const tool of tools) {
+      tool.disabled = attachmentsBusy;
+      tool.setAttribute("aria-pressed", String(tool.dataset.drawingTool === kind));
+    }
+    undo.disabled = attachmentsBusy || !drawing.canUndo;
+    clear.disabled = attachmentsBusy || !hasDrawing;
+    attach.disabled = attachmentsBusy || !hasDrawing;
+    resetButton.disabled = attachmentsBusy || !(background || drawing.canUndo || snapshot || anchor);
+    for (const control of [photoInput, choosePhoto, samplePhoto, sampleLayout]) control.disabled = attachmentsBusy;
+  }
+
+  function render() {
+    drawing.render({cursor, anchor, kind});
+  }
+
+  function pointLabel(point) {
+    return "column " + (point.x + 1) + ", row " + (point.y + 1);
+  }
+
+  function placePoint(point) {
+    if (attachmentsBusy) return;
+    const label = kind === "fence" ? "Fence run" : "Gate";
+    cursor = keyboardPoint = point;
+    if (!anchor) {
+      anchor = point;
+      report(label + " starts at " + pointLabel(point) + ". Choose an end point.");
+    } else if (drawing.add(anchor, point, kind)) {
+      anchor = null;
+      active = true;
+      report(label + " added at " + pointLabel(point) + ".");
+    } else {
+      report("Choose a different end point for this " + label.toLowerCase() + ".", true);
+    }
+    sync();
+    render();
+  }
+
+  const arrows = {ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0]};
+  canvas.addEventListener("click", event => placePoint(drawing.pointAt(event.clientX, event.clientY)));
+  canvas.addEventListener("pointermove", event => {
+    if (event.pointerType !== "mouse" || attachmentsBusy) return;
+    cursor = drawing.pointAt(event.clientX, event.clientY);
+    render();
+  });
+  canvas.addEventListener("pointerleave", () => {
+    cursor = canvas.matches(":focus-visible") ? keyboardPoint : null;
+    render();
+  });
+  canvas.addEventListener("focus", () => {
+    cursor = keyboardPoint;
+    render();
+  });
+  canvas.addEventListener("blur", () => {
+    cursor = null;
+    render();
+  });
+  canvas.addEventListener("keydown", event => {
+    const key = event.key;
+    const isArrow = Object.hasOwn(arrows, key);
+    if (!isArrow && ![" ", "Enter", "Escape"].includes(key)) return;
+    event.preventDefault();
+    if (attachmentsBusy) return;
+    if (isArrow) {
+      const [dx, dy] = arrows[key];
+      keyboardPoint = {
+        x: Math.max(0, Math.min(drawing.columns, keyboardPoint.x + dx)),
+        y: Math.max(0, Math.min(drawing.rows, keyboardPoint.y + dy))
+      };
+      cursor = keyboardPoint;
+      report(pointLabel(cursor) + ".");
+      render();
+    } else if (key === "Escape") {
+      anchor = null;
+      report("Start point cleared.");
+      sync();
+      render();
+    } else {
+      placePoint(keyboardPoint);
+    }
+  });
+
+  for (const tool of tools) {
+    tool.addEventListener("click", () => {
+      kind = tool.dataset.drawingTool;
+      anchor = null;
+      report("");
+      sync();
+      render();
+    });
+  }
+
+  undo.addEventListener("click", () => {
+    drawing.undo();
+    active = true;
+    anchor = null;
+    report("Last drawing change undone.");
+    sync();
+    render();
+    if (undo.disabled) canvas.focus();
+  });
+
+  clear.addEventListener("click", () => {
+    drawing.clear();
+    active = true;
+    anchor = null;
+    report("Drawing cleared. Use Undo to restore it.");
+    sync();
+    render();
+    undo.focus();
+  });
+
+  function removeGeneratedDrawing() {
+    if (!containsAttachedDrawing()) return;
+    setFile(slot, null);
+    setAttachmentFeedback("Planner drawing removed.");
+  }
+
+  async function save() {
+    if (attachmentsBusy) return false;
+    if (!hasLayout()) {
+      removeGeneratedDrawing();
+      return true;
+    }
+    attachmentsBusy = true;
+    syncControls();
+    try {
+      const blob = await drawing.exportPng({reference: reference.value});
+      const file = new File([blob], "fence-layout-" + reference.value + ".png", {type: "image/png"});
+      const error = attachmentSelectionError(slot, file);
+      if (error) {
+        report(error, true);
+        return false;
+      }
+      active = true;
+      snapshot = {file, background: background?.file, geometry: JSON.stringify(drawing.segments)};
+      setFile(slot, file);
+      anchor = null;
+      render();
+      report("");
+      setAttachmentFeedback("Drawing attached as your planner export.");
+      return true;
+    } catch {
+      report("The drawing could not be attached. Your work is still here. Try again.", true);
+      return false;
+    } finally {
+      attachmentsBusy = false;
+      syncControls();
+    }
+  }
+
+  attach.addEventListener("click", async () => {
+    await save();
+    attach.focus();
+  });
+
+  async function selectBackground(getFile, usePreset, control) {
+    if (attachmentsBusy) return;
+    attachmentsBusy = true;
+    report("Loading yard photo…");
+    syncControls();
+    try {
+      const file = await getFile();
+      const target = yardSlots.find(item => item.file === file) || background?.slot ||
+        yardSlots.find(item => !item.file);
+      if (!target) {
+        report("Both yard photo slots are in use. Remove one below before choosing a background.", true);
+        return;
+      }
+      const error = attachmentSelectionError(target, file);
+      if (error) {
+        report(error, true);
+        return;
+      }
+      if (!await matchesFileSignature(file, target)) {
+        report("Choose a valid PNG or JPG as your yard photo.", true);
+        return;
+      }
+      const type = fileFormat(file, false);
+      const original = file.type === type ? file : new File([file], file.name, {type, lastModified: file.lastModified});
+      const image = new Image();
+      const photoUrl = URL.createObjectURL(original);
+      try {
+        image.src = photoUrl;
+        await image.decode();
+      } finally {
+        URL.revokeObjectURL(photoUrl);
+      }
+      background = {file: original, slot: target};
+      if (target.file !== original) setFile(target, original);
+      drawing.setBackground(image);
+      if (usePreset) drawing.loadSample();
+      active = true;
+      anchor = null;
+      report(usePreset ? "Sample layout loaded. You can edit the fence runs and gate." : "Yard photo added to your planner.");
+      render();
+    } catch {
+      report("The yard photo could not be opened. Choose a valid PNG or JPG and try again.", true);
+    } finally {
+      attachmentsBusy = false;
+      syncControls();
+      control.focus();
+    }
+  }
+
+  choosePhoto.addEventListener("click", () => photoInput.click());
+  photoInput.addEventListener("change", () => {
+    const [file] = photoInput.files;
+    photoInput.value = "";
+    if (file) void selectBackground(() => file, false, choosePhoto);
+  });
+
+  function getSampleYard() {
+    const sample = yardSlots.find(item => item.file?.name === yardSlots[0].sample && bundledPhotos.has(item.file));
+    return sample?.file ?? loadSampleFile(yardSlots[0]);
+  }
+
+  samplePhoto.addEventListener("click", () => selectBackground(getSampleYard, false, samplePhoto));
+  sampleLayout.addEventListener("click", () => selectBackground(getSampleYard, true, sampleLayout));
+
+  function reset() {
+    removeGeneratedDrawing();
+    drawing = new FencePlanner(canvas);
+    keyboardPoint = {x: drawing.columns / 2, y: drawing.rows / 2};
+    kind = "fence";
+    anchor = cursor = snapshot = background = null;
+    active = false;
+    render();
+    sync();
+  }
+
+  resetButton.addEventListener("click", () => {
+    reset();
+    report("Planner reset. Your yard photo attachments are still in the quote.");
+    choosePhoto.focus();
+  });
+
+  render();
+  return {
+    sync,
+    save,
+    needsExport,
+    containsAttachedDrawing,
+    focusError() {
+      panel.open = true;
+      attach.focus();
+    },
+    attachmentChanged(changed) {
+      if (changed === slot && !containsAttachedDrawing()) {
+        active = false;
+        snapshot = null;
+        report("");
+      }
+      if (background?.slot === changed && changed.file !== background.file) {
+        background = null;
+        drawing.setBackground(null);
+        render();
+        report("The background photo was removed from the drawing.");
+      }
+      sync();
+    },
+    reset() {
+      panel.open = false;
+      reset();
+      report("");
+    }
+  };
+}
 
 function fieldValue(name) {
   return form.elements.namedItem(name).value.trim();
@@ -401,6 +751,12 @@ function renderPacket(container, editable) {
       list.append(item);
     }
     files.append(list);
+    if (editable && layoutPlanner?.containsAttachedDrawing()) {
+      const preview = makeElement("img", "layout-preview");
+      preview.src = slots[0].url;
+      preview.alt = "Fence layout sketch attached to this request";
+      files.append(preview);
+    }
   } else {
     files.append(makeElement("p", "", "No files attached."));
   }
@@ -464,6 +820,7 @@ document.querySelector("#reset-demo").addEventListener("click", () => {
   form.reset();
   for (const field of projectFields) refreshFieldValidity(field);
   for (const slot of slots) setFile(slot, null);
+  layoutPlanner?.reset();
   setAttachmentFeedback("");
   submitError.textContent = "";
   submitStatus.textContent = "";
@@ -479,4 +836,5 @@ document.querySelector("#reset-demo").addEventListener("click", () => {
 
 localNotice.hidden = Boolean(endpoint);
 reference.value = createReference();
+const layoutPlanner = initLayoutPlanner(slots[0]);
 showStage(1, false);
