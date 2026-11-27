@@ -1,0 +1,40 @@
+# Local configuration and credentials
+.env
+.env.*
+.envrc
+.npmrc
+.netrc
+.aws/
+.ssh/
+credentials
+credentials.*
+secrets/
+secrets.*
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Local submission data and uploads
+private/
+uploads/
+submissions/
+test-submissions/
+
+# Tool dependencies, generated output, and local test artifacts
+node_modules/
+.netlify/
+.venv/
+__pycache__/
+.pytest_cache/
+dist/
+coverage/
+playwright-report/
+test-results/
+tmp/
+*.tmp
+*.log
+*.swp
+*~
+.DS_Store
+Thumbs.db
